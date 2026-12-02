@@ -4,7 +4,8 @@ import asyncio
 import json
 import struct
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request
@@ -37,6 +38,7 @@ from .provider import (
     DeepInfraProvider,
     ProviderDelta,
     ProviderError,
+    ProviderEvent,
     ProviderFailure,
     ProviderResult,
     RewriteProvider,
@@ -234,6 +236,46 @@ def _validated_text(clean_input: CleanInput, capability: Capability) -> str:
     return text
 
 
+STREAM_HEARTBEAT_SECONDS = 15
+
+
+async def _rewrite_events(
+    provider: RewriteProvider, text: str
+) -> AsyncGenerator[ProviderEvent | None]:
+    # The provider owns a total deadline. Keep its iterator in one task so a
+    # heartbeat never cancels a read, restarts generation or extends that deadline.
+    events: asyncio.Queue[ProviderEvent | Exception | None] = asyncio.Queue(maxsize=1)
+
+    async def produce() -> None:
+        try:
+            async for event in provider.stream(text):
+                await events.put(event)
+        except Exception as error:
+            await events.put(error)
+        else:
+            await events.put(None)
+
+    producer = asyncio.create_task(produce())
+    try:
+        while True:
+            try:
+                event = await asyncio.wait_for(events.get(), STREAM_HEARTBEAT_SECONDS)
+            except TimeoutError:
+                if producer.done():
+                    await producer
+                    return
+                yield None
+                continue
+            if event is None:
+                return
+            if isinstance(event, Exception):
+                raise event
+            yield event
+    finally:
+        producer.cancel()
+        await asyncio.gather(producer, return_exceptions=True)
+
+
 async def _processing_stream(
     capability: Capability,
     text: str,
@@ -251,11 +293,14 @@ async def _processing_stream(
 
     provider_result: ProviderResult | None = None
     try:
-        async for event in rewrite_provider.stream(deterministic.text):
-            if isinstance(event, ProviderDelta):
-                yield encode_event({"type": "delta", "text": event.text})
-            else:
-                provider_result = event
+        async with aclosing(_rewrite_events(rewrite_provider, deterministic.text)) as events:
+            async for event in events:
+                if event is None:
+                    yield encode_event({"type": "phase", "phase": "rephrasing"})
+                elif isinstance(event, ProviderDelta):
+                    yield encode_event({"type": "delta", "text": event.text})
+                else:
+                    provider_result = event
 
         if provider_result is None or not provider_result.text:
             elapsed = round((time.perf_counter() - started_at) * 1000)
