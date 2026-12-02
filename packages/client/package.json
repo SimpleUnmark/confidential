@@ -23,11 +23,11 @@
   },
   "dependencies": {
     "@hpke/core": "1.9.0",
-    "jose": "6.2.8"
+    "jose": "6.2.18"
   },
   "devDependencies": {
     "@types/node": "26.2.0",
     "typescript": "5.9.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
   }
 }
