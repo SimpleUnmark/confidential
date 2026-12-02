@@ -120,7 +120,13 @@ load balancer allows 420 seconds for the complete exchange.
 Upstream v0.7.0 also offers a Layer B strategy that mixes an LLM paraphrase
 with a local `roberta-large` masked-language model. The confidential service
 does not ship that multi-gigabyte model: it keeps the Distroless workload small
-and performs one DeepInfra paraphrase using the upstream v0.7 paraphrase tactic.
+and performs one DeepInfra rewrite after deterministic cleanup. Private and
+Confidential text requests share this pipeline. A signed text capability with
+`humanize: true` selects `DEEPINFRA_HUMANIZE_MODEL` (DeepSeek V4.1 Flash by
+default) and a prompt with three editing examples. The website requests this
+style by default. Selecting **Skip humanization** uses the standard paraphrase
+and its configured model. Older capabilities that omit the field also use the
+standard paraphrase.
 
 Text rewriting has a 360-second total provider deadline shared across at most
 two attempts, including model reasoning and streaming. This leaves room for a

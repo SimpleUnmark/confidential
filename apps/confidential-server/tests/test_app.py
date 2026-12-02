@@ -21,6 +21,7 @@ from simpleunmark_confidential.app import create_app
 from simpleunmark_confidential.config import (
     DEEPINFRA_FALLBACK_MODEL,
     DEFAULT_DEEPINFRA_MODEL,
+    DEFAULT_HUMANIZE_MODEL,
     Settings,
 )
 from simpleunmark_confidential.crypto import (
@@ -48,7 +49,10 @@ ORIGIN = "https://simpleunmark.com"
 
 
 class FakeProvider:
-    async def stream(self, text: str) -> AsyncIterator[ProviderEvent]:
+    humanize: bool | None = None
+
+    async def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]:
+        self.humanize = humanize
         assert "\u200b" not in text
         yield ProviderDelta("Clean ")
         yield ProviderDelta("result")
@@ -68,7 +72,7 @@ class FakeProvider:
 
 
 class EmptyProvider:
-    async def stream(self, text: str) -> AsyncIterator[ProviderEvent]:
+    async def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]:
         if False:
             yield ProviderDelta(text)
 
@@ -119,6 +123,8 @@ def _capability(
     text: str,
     mode: str = "CONFIDENTIAL",
     request_id: str = "request-1",
+    *,
+    humanize: bool | None = None,
 ) -> str:
     now = int(time.time())
     payload = {
@@ -132,6 +138,7 @@ def _capability(
         "characters": len(text),
         "inputBytes": len(text.encode()),
         "mode": mode,
+        **({"humanize": humanize} if humanize is not None else {}),
     }
     encoded = base64.urlsafe_b64encode(
         json.dumps(payload, separators=(",", ":")).encode()
@@ -304,15 +311,19 @@ async def test_info_preserves_boolean_attestation_status() -> None:
 
 
 @pytest.mark.asyncio
-async def test_streams_content_directly_and_sends_only_content_free_receipts() -> None:
+@pytest.mark.parametrize("humanize", [True, False, None])
+async def test_streams_content_directly_and_sends_only_content_free_receipts(
+    humanize: bool | None,
+) -> None:
     receipts = FakeReceipts()
-    app = create_app(_settings(), provider=FakeProvider(), receipts=receipts)  # type: ignore[arg-type]
+    provider = FakeProvider()
+    app = create_app(_settings(), provider=provider, receipts=receipts)  # type: ignore[arg-type]
     transport = httpx.ASGITransport(app=app)
     text = "Secret\u200b message"
     async with httpx.AsyncClient(transport=transport, base_url="https://tee.example") as client:
         headers, encrypted, decryptor, _ = await _attest_and_encrypt(
             client,
-            _capability(text),
+            _capability(text, humanize=humanize),
             text,
         )
         response = await client.post(
@@ -325,6 +336,7 @@ async def test_streams_content_directly_and_sends_only_content_free_receipts() -
     assert "Secret" not in json.dumps(encrypted)
     assert "Clean result" not in response.text
     events = decryptor.decrypt(response)
+    assert provider.humanize is (humanize is True)
     assert events[-1]["result"]["cleanedText"] == "Clean result"
     assert [receipt["status"] for receipt in receipts.values] == ["started", "succeeded"]
     assert all("text" not in receipt for receipt in receipts.values)
@@ -429,13 +441,17 @@ async def test_rejects_a_concurrent_media_job_before_claiming_credits(
 
 
 @pytest.mark.asyncio
-async def test_private_endpoint_streams_plain_events_and_tracks_the_mode() -> None:
+@pytest.mark.parametrize("humanize", [True, False, None])
+async def test_private_endpoint_streams_plain_events_and_tracks_the_mode(
+    humanize: bool | None,
+) -> None:
     receipts = FakeReceipts()
-    app = create_app(_settings(), provider=FakeProvider(), receipts=receipts)  # type: ignore[arg-type]
+    provider = FakeProvider()
+    app = create_app(_settings(), provider=provider, receipts=receipts)  # type: ignore[arg-type]
     transport = httpx.ASGITransport(app=app)
     text = "Private\u200b message"
     headers = {
-        "Authorization": f"Bearer {_capability(text, 'PRIVATE')}",
+        "Authorization": f"Bearer {_capability(text, 'PRIVATE', humanize=humanize)}",
         "Origin": ORIGIN,
     }
     async with httpx.AsyncClient(transport=transport, base_url="https://tee.example") as client:
@@ -443,6 +459,7 @@ async def test_private_endpoint_streams_plain_events_and_tracks_the_mode() -> No
 
     assert response.status_code == 200
     events = [json.loads(line) for line in response.text.splitlines()]
+    assert provider.humanize is (humanize is True)
     assert events[-1]["result"]["cleanedText"] == "Clean result"
     assert events[-1]["result"]["privacyMode"] == "PRIVATE"
     assert [receipt["status"] for receipt in receipts.values] == ["started", "succeeded"]
@@ -494,7 +511,8 @@ async def test_rejects_text_that_does_not_match_the_signed_measurements() -> Non
 
 
 @pytest.mark.asyncio
-async def test_confidential_rewrites_emoji_after_primary_model_overload() -> None:
+@pytest.mark.parametrize("humanize", [True, False])
+async def test_confidential_rewrites_emoji_after_primary_model_overload(humanize: bool) -> None:
     source = "Hello 👋\n\nThe museum opens at nine."
     rewritten = "Hi 👋\n\nThe museum opens at 9 a.m."
     requested_models: list[str] = []
@@ -521,18 +539,22 @@ async def test_confidential_rewrites_emoji_after_primary_model_overload() -> Non
         base_url="https://tee.example",
     ) as client:
         headers, body, decryptor, _ = await _attest_and_encrypt(
-            client, _capability(source), source
+            client, _capability(source, humanize=humanize), source
         )
         response = await client.post("/v1/clean", headers=headers, json=body)
 
     assert response.status_code == 200
-    assert requested_models == [DEFAULT_DEEPINFRA_MODEL, DEEPINFRA_FALLBACK_MODEL]
+    assert requested_models == (
+        [DEFAULT_HUMANIZE_MODEL] * 2
+        if humanize
+        else [DEFAULT_DEEPINFRA_MODEL, DEEPINFRA_FALLBACK_MODEL]
+    )
     events = decryptor.decrypt(response)
     assert [event["text"] for event in events if event["type"] == "delta"] == [rewritten]
     assert events[-1]["result"]["cleanedText"] == rewritten
     assert events[-1]["result"]["privacyMode"] == "CONFIDENTIAL"
     assert [receipt["status"] for receipt in receipts.values] == ["started", "succeeded"]
-    assert receipts.values[-1]["telemetry"]["model"] == DEEPINFRA_FALLBACK_MODEL
+    assert receipts.values[-1]["telemetry"]["model"] == requested_models[-1]
     assert "museum" not in json.dumps(receipts.values)
 
 

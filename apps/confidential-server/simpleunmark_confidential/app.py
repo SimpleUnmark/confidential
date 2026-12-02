@@ -251,7 +251,9 @@ async def _processing_stream(
 
     provider_result: ProviderResult | None = None
     try:
-        async for event in rewrite_provider.stream(deterministic.text):
+        async for event in rewrite_provider.stream(
+            deterministic.text, humanize=capability.humanize
+        ):
             if isinstance(event, ProviderDelta):
                 yield encode_event({"type": "delta", "text": event.text})
             else:
