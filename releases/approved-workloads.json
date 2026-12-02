@@ -67,6 +67,18 @@
         "europe-west1-docker.pkg.dev/simple-unmark-prod/workloads/simpleunmark-confidential"
       ],
       "note": "Rewrite overload recovery and safe receipt diagnostics. Trust this image before selecting it for production. https://github.com/SimpleUnmark/confidential/actions/runs/44401274688/attempts/1"
+    },
+    {
+      "digest": "sha256:e0ad16f71476c086a3686e3a6e8a8a0f59f799efbb2d53f37c7ebbb190177557",
+      "sourceCommit": "ae7861900c76d2b1df39328c38ccba6b846deb74",
+      "sourceRef": "refs/heads/main",
+      "status": "active",
+      "approvedAt": "2026-12-02",
+      "provenanceImages": [
+        "docker.io/simpleunmark/simpleunmark-confidential",
+        "europe-west1-docker.pkg.dev/simple-unmark-prod/workloads/simpleunmark-confidential"
+      ],
+      "note": "Dependency update from https://github.com/SimpleUnmark/confidential/actions/runs/46888435588/attempts/1. Trust this image before switching the production workload."
     }
   ]
 }
