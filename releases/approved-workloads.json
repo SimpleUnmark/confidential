@@ -79,6 +79,18 @@
         "europe-west1-docker.pkg.dev/simple-unmark-prod/workloads/simpleunmark-confidential"
       ],
       "note": "Dependency update from https://github.com/SimpleUnmark/confidential/actions/runs/46888435588/attempts/1. Trust this image before switching the production workload."
+    },
+    {
+      "digest": "sha256:1ad1621155019ef4106e67ad5b1bf972dc5798b0bd11150b8b79ab21a0e06098",
+      "sourceCommit": "967fe6efb0cc492259ae44d7e80836fceb4ce751",
+      "sourceRef": "refs/heads/main",
+      "status": "active",
+      "approvedAt": "2026-12-03",
+      "provenanceImages": [
+        "docker.io/simpleunmark/simpleunmark-confidential",
+        "europe-west1-docker.pkg.dev/simple-unmark-prod/workloads/simpleunmark-confidential"
+      ],
+      "note": "Humanize for Private and Confidential from https://github.com/SimpleUnmark/confidential/actions/runs/47125202787/attempts/1. Trust this image before switching the production workload."
     }
   ]
 }
