@@ -7,8 +7,14 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from simpleunmark_confidential.config import Settings
+from simpleunmark_confidential.config import (
+    DEFAULT_DEEPINFRA_MODEL,
+    DEFAULT_HUMANIZE_MODEL,
+    Settings,
+)
 from simpleunmark_confidential.provider import (
+    HUMANIZE_SYSTEM_PROMPT,
+    REWRITE_SYSTEM_PROMPT,
     DeepInfraProvider,
     ProviderDelta,
     ProviderError,
@@ -37,13 +43,50 @@ async def _events(provider: DeepInfraProvider) -> list[ProviderDelta | ProviderR
     return [event async for event in provider.stream("Source text")]
 
 
+@pytest.mark.parametrize("humanize", [True, False])
+async def test_rewrite_choice_makes_one_request_and_records_served_model(humanize: bool) -> None:
+    source = "Работя със Simple Unmark."
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        body = json.loads(request.content)
+        assert body["model"] == (DEFAULT_HUMANIZE_MODEL if humanize else DEFAULT_DEEPINFRA_MODEL)
+        if humanize:
+            assert body["model"] == "zai-org/GLM-5.3-Flash"
+        expected_prompt = HUMANIZE_SYSTEM_PROMPT if humanize else REWRITE_SYSTEM_PROMPT
+        assert body["messages"] == [
+            {"role": "system", "content": expected_prompt},
+            {"role": "user", "content": source},
+        ]
+        assert (body["temperature"], body["top_p"]) == (0.65, 0.9)
+        assert "seed" not in body
+        assert body["reasoning_effort"] == "low"
+        return httpx.Response(200, content=_stream(
+            {"choices": [{"delta": {"reasoning_content": "Internal editorial check"}}]},
+            {
+                "model": "served-snapshot",
+                "choices": [{"delta": {"content": "Готово."}, "finish_reason": "stop"}],
+            },
+        ))
+
+    provider = DeepInfraProvider(_settings(), transport=httpx.MockTransport(handler))
+    events = [event async for event in provider.stream(source, humanize=humanize)]
+    assert calls == 1
+    assert events[:-1] == [ProviderDelta("Готово.")]
+    assert isinstance(events[-1], ProviderResult)
+    assert events[-1].model == "served-snapshot"
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("humanize", [True, False])
 @pytest.mark.parametrize(
     ("input_length", "expected_max_tokens"),
     [(692, 8_192), (9_176, 14_584), (40_000, 32_000)],
 )
 async def test_rewrite_request_sets_token_budget_for_input_size(
-    input_length: int, expected_max_tokens: int
+    input_length: int, expected_max_tokens: int, humanize: bool
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["max_tokens"] == expected_max_tokens
@@ -55,7 +98,7 @@ async def test_rewrite_request_sets_token_budget_for_input_size(
         )
 
     provider = DeepInfraProvider(_settings(), transport=httpx.MockTransport(handler))
-    events = [event async for event in provider.stream("x" * input_length)]
+    events = [event async for event in provider.stream("x" * input_length, humanize=humanize)]
     assert isinstance(events[-1], ProviderResult)
     assert events[-1].text == "Complete"
     assert events[-1].attempts == 1

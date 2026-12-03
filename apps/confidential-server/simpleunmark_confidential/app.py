@@ -240,7 +240,7 @@ STREAM_HEARTBEAT_SECONDS = 15
 
 
 async def _rewrite_events(
-    provider: RewriteProvider, text: str
+    provider: RewriteProvider, text: str, *, humanize: bool
 ) -> AsyncGenerator[ProviderEvent | None]:
     # The provider owns a total deadline. Keep its iterator in one task so a
     # heartbeat never cancels a read, restarts generation or extends that deadline.
@@ -248,7 +248,7 @@ async def _rewrite_events(
 
     async def produce() -> None:
         try:
-            async for event in provider.stream(text):
+            async for event in provider.stream(text, humanize=humanize):
                 await events.put(event)
         except Exception as error:
             await events.put(error)
@@ -293,7 +293,9 @@ async def _processing_stream(
 
     provider_result: ProviderResult | None = None
     try:
-        async with aclosing(_rewrite_events(rewrite_provider, deterministic.text)) as events:
+        async with aclosing(
+            _rewrite_events(rewrite_provider, deterministic.text, humanize=capability.humanize)
+        ) as events:
             async for event in events:
                 if event is None:
                     yield encode_event({"type": "phase", "phase": "rephrasing"})

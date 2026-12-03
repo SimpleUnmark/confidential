@@ -30,6 +30,8 @@ class Capability(BaseModel):
     characters: int = Field(ge=0, le=60_000)
     inputBytes: int = Field(ge=1, le=50 * 1024 * 1024)
     mode: Literal["PRIVATE", "CONFIDENTIAL"]
+    # Authorizations issued before the website offered this choice use standard rephrasing.
+    humanize: bool = False
     assetKind: Literal["TEXT", "IMAGE", "VIDEO", "AUDIO"] = "TEXT"
     fileExtension: str | None = Field(default=None, max_length=10)
     mimeType: str | None = Field(default=None, max_length=100)
@@ -50,6 +52,8 @@ class Capability(BaseModel):
 
         if self.v != 2 or self.mode != "CONFIDENTIAL":
             raise ValueError("media requires a confidential v2 capability")
+        if self.humanize:
+            raise ValueError("humanization applies only to text")
         if self.words != 0 or self.characters != 0:
             raise ValueError("media capabilities cannot include text measurements")
         if (

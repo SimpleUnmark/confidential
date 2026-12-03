@@ -102,6 +102,8 @@ def test_verifies_a_media_capability_without_text_measurements() -> None:
     assert capability.assetKind == "IMAGE"
     assert capability.fileExtension == ".png"
     assert capability.mediaOperation == "METADATA"
+    with pytest.raises(CapabilityError):
+        verify_capability(_token({**payload, "humanize": True}), SECRET, now=200)
 
 
 def test_rejects_media_on_the_plaintext_endpoint_mode() -> None:
