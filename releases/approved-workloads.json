@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repository": "SimpleUnmark/confidential",
   "protocolVersion": 4,
-  "deploymentDigest": "sha256:e0ad16f71476c086a3686e3a6e8a8a0f59f799efbb2d53f37c7ebbb190177557",
+  "deploymentDigest": "sha256:1ad1621155019ef4106e67ad5b1bf972dc5798b0bd11150b8b79ab21a0e06098",
   "client": {
     "sha256": "e4ca7c8bac3375bac64c25325d87b6b8bb9d44d066960c145d5758ec5f8fced3",
     "sourceCommit": "5abe8b1f641af714287d064fdb086035a9ddbb79",
