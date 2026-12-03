@@ -71,6 +71,32 @@ class FakeProvider:
         )
 
 
+async def test_quiet_rewrite_sends_progress_and_cancels_the_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+
+    class SlowProvider:
+        async def stream(self, text: str) -> AsyncIterator[ProviderEvent]:
+            try:
+                await release.wait()
+                yield ProviderDelta("result")
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    monkeypatch.setattr(app_module, "STREAM_HEARTBEAT_SECONDS", 0.01)
+    events = app_module._rewrite_events(SlowProvider(), "text")
+    try:
+        assert await anext(events) is None
+        release.set()
+        assert await anext(events) == ProviderDelta("result")
+    finally:
+        await events.aclose()
+    assert stopped.is_set()
+
+
 class EmptyProvider:
     async def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]:
         if False:
@@ -444,9 +470,18 @@ async def test_rejects_a_concurrent_media_job_before_claiming_credits(
 @pytest.mark.parametrize("humanize", [True, False, None])
 async def test_private_endpoint_streams_plain_events_and_tracks_the_mode(
     humanize: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     receipts = FakeReceipts()
-    provider = FakeProvider()
+
+    class QuietProvider(FakeProvider):
+        async def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]:
+            await asyncio.sleep(0.05)
+            async for event in super().stream(text, humanize=humanize):
+                yield event
+
+    monkeypatch.setattr(app_module, "STREAM_HEARTBEAT_SECONDS", 0.005)
+    provider = QuietProvider()
     app = create_app(_settings(), provider=provider, receipts=receipts)  # type: ignore[arg-type]
     transport = httpx.ASGITransport(app=app)
     text = "Private\u200b message"
@@ -460,6 +495,7 @@ async def test_private_endpoint_streams_plain_events_and_tracks_the_mode(
     assert response.status_code == 200
     events = [json.loads(line) for line in response.text.splitlines()]
     assert provider.humanize is (humanize is True)
+    assert events.count({"type": "phase", "phase": "rephrasing"}) >= 2
     assert events[-1]["result"]["cleanedText"] == "Clean result"
     assert events[-1]["result"]["privacyMode"] == "PRIVATE"
     assert [receipt["status"] for receipt in receipts.values] == ["started", "succeeded"]
