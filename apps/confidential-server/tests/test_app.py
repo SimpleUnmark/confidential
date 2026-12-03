@@ -78,8 +78,9 @@ async def test_quiet_rewrite_sends_progress_and_cancels_the_provider(
     stopped = asyncio.Event()
 
     class SlowProvider:
-        async def stream(self, text: str) -> AsyncIterator[ProviderEvent]:
+        async def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]:
             try:
+                assert humanize
                 await release.wait()
                 yield ProviderDelta("result")
                 await asyncio.Event().wait()
@@ -87,7 +88,7 @@ async def test_quiet_rewrite_sends_progress_and_cancels_the_provider(
                 stopped.set()
 
     monkeypatch.setattr(app_module, "STREAM_HEARTBEAT_SECONDS", 0.01)
-    events = app_module._rewrite_events(SlowProvider(), "text")
+    events = app_module._rewrite_events(SlowProvider(), "text", humanize=True)
     try:
         assert await anext(events) is None
         release.set()

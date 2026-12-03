@@ -122,11 +122,14 @@ with a local `roberta-large` masked-language model. The confidential service
 does not ship that multi-gigabyte model: it keeps the Distroless workload small
 and performs one DeepInfra rewrite after deterministic cleanup. Private and
 Confidential text requests share this pipeline. A signed text capability with
-`humanize: true` selects `DEEPINFRA_HUMANIZE_MODEL` (DeepSeek V4.1 Flash by
-default) and a prompt with three editing examples. The website requests this
-style by default. Selecting **Skip humanization** uses the standard paraphrase
-and its configured model. Older capabilities that omit the field also use the
-standard paraphrase.
+`humanize: true` requests GLM-5.3-Flash by default via
+`DEEPINFRA_HUMANIZE_MODEL`. The F06 prompt starts with the standard paraphrase
+instructions, then adds Humanizer v3.0.0 and instructions to substantially
+rephrase sentences that already read naturally. Both modes use low reasoning
+effort, temperature 0.65, and top-p 0.90. The website requests humanization by
+default. Selecting **Skip humanization** uses the standard paraphrase and its
+configured model. Older capabilities that omit the field also use the standard
+paraphrase.
 
 Text rewriting has a 360-second total provider deadline shared across at most
 two attempts, including model reasoning and streaming. This leaves room for a

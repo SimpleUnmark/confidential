@@ -20,6 +20,9 @@ dependencies = [
 [tool.setuptools.packages.find]
 include = ["simpleunmark_confidential*"]
 
+[tool.setuptools.package-data]
+simpleunmark_confidential = ["humanization.txt"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

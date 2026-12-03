@@ -53,22 +53,28 @@ async def test_rewrite_choice_makes_one_request_and_records_served_model(humaniz
         calls += 1
         body = json.loads(request.content)
         assert body["model"] == (DEFAULT_HUMANIZE_MODEL if humanize else DEFAULT_DEEPINFRA_MODEL)
+        if humanize:
+            assert body["model"] == "zai-org/GLM-5.3-Flash"
         expected_prompt = HUMANIZE_SYSTEM_PROMPT if humanize else REWRITE_SYSTEM_PROMPT
         assert body["messages"] == [
             {"role": "system", "content": expected_prompt},
             {"role": "user", "content": source},
         ]
-        assert (body["temperature"], body["top_p"]) == ((0.83, 0.95) if humanize else (0.65, 0.9))
-        assert body.get("seed") == (14321 if humanize else None)
-        assert body.get("reasoning_effort") == (None if humanize else "low")
-        return httpx.Response(200, content=_stream({
-            "model": "served-snapshot",
-            "choices": [{"delta": {"content": "Готово."}, "finish_reason": "stop"}],
-        }))
+        assert (body["temperature"], body["top_p"]) == (0.65, 0.9)
+        assert "seed" not in body
+        assert body["reasoning_effort"] == "low"
+        return httpx.Response(200, content=_stream(
+            {"choices": [{"delta": {"reasoning_content": "Internal editorial check"}}]},
+            {
+                "model": "served-snapshot",
+                "choices": [{"delta": {"content": "Готово."}, "finish_reason": "stop"}],
+            },
+        ))
 
     provider = DeepInfraProvider(_settings(), transport=httpx.MockTransport(handler))
     events = [event async for event in provider.stream(source, humanize=humanize)]
     assert calls == 1
+    assert events[:-1] == [ProviderDelta("Готово.")]
     assert isinstance(events[-1], ProviderResult)
     assert events[-1].model == "served-snapshot"
 
