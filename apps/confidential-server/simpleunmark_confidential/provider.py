@@ -5,6 +5,7 @@ import json
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from importlib.resources import files
 from math import ceil
 from typing import Literal, Protocol
 
@@ -26,6 +27,13 @@ REWRITE_SYSTEM_PROMPT = (
     "proper noun, technical identifier, intent, tone, language, and meaningful formatting. Do not "
     "add or remove claims, explanations, labels, markdown fences, or commentary. Return only the "
     "rewritten text."
+)
+
+# The F06 benchmark prompt extends the same base used for standard rephrasing.
+HUMANIZE_SYSTEM_PROMPT = (
+    REWRITE_SYSTEM_PROMPT
+    + "\n\n"
+    + files(__package__).joinpath("humanization.txt").read_text(encoding="utf-8").removesuffix("\n")
 )
 
 
@@ -72,23 +80,24 @@ ProviderEvent = ProviderDelta | ProviderResult
 
 
 class RewriteProvider(Protocol):
-    def stream(self, text: str) -> AsyncIterator[ProviderEvent]: ...
+    def stream(self, text: str, *, humanize: bool) -> AsyncIterator[ProviderEvent]: ...
 
 
-def _request_body(text: str, model: str) -> dict[str, object]:
+def _request_body(text: str, model: str, *, humanize: bool) -> dict[str, object]:
     estimated_input_tokens = ceil(len(text) / 3.5)
     # Allow room for both reasoning and rewritten text, including on short inputs.
     rewrite_token_budget = min(32_000, max(8_192, estimated_input_tokens * 4 + 4_096))
+    prompt = HUMANIZE_SYSTEM_PROMPT if humanize else REWRITE_SYSTEM_PROMPT
     return {
         "model": model,
         "messages": [
-            {"role": "system", "content": REWRITE_SYSTEM_PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": text},
         ],
         "temperature": 0.65,
         "top_p": 0.9,
-        "max_tokens": rewrite_token_budget,
         "reasoning_effort": "low",
+        "max_tokens": rewrite_token_budget,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
@@ -104,6 +113,7 @@ class DeepInfraProvider:
         self._api_key = settings.deepinfra_api_key
         self._base_url = settings.deepinfra_base_url
         self._model = settings.deepinfra_model
+        self._humanize_model = settings.deepinfra_humanize_model
         self._fallback_model = (
             DEEPINFRA_FALLBACK_MODEL
             if (
@@ -115,7 +125,7 @@ class DeepInfraProvider:
         self._timeout = settings.provider_timeout_seconds
         self._transport = transport
 
-    async def stream(self, text: str) -> AsyncIterator[ProviderEvent]:
+    async def stream(self, text: str, *, humanize: bool = False) -> AsyncIterator[ProviderEvent]:
         started_at = time.perf_counter()
         attempts = 0
         prompt_tokens = 0
@@ -126,7 +136,9 @@ class DeepInfraProvider:
         service_tier: str | None = None
         finish_reason: str | None = None
         failure: ProviderFailure | None = None
-        model = self._model
+        model = self._humanize_model if humanize else self._model
+        fallback_model = model if humanize else self._fallback_model
+        reported_model = model
 
         try:
             # httpx's read timeout resets whenever bytes arrive. The outer
@@ -141,7 +153,7 @@ class DeepInfraProvider:
                         if failure is not None:
                             if failure.http_status is not None:
                                 if failure.model_unavailable:
-                                    model = self._fallback_model
+                                    model = fallback_model
                                 elif failure.http_status != 408:
                                     break
                             if failure.kind in {"http", "transport", "timeout"}:
@@ -153,6 +165,7 @@ class DeepInfraProvider:
                         finish_reason = None
                         provider_request_id = None
                         service_tier = None
+                        reported_model = model
                         try:
                             async with client.stream(
                                 "POST",
@@ -161,7 +174,7 @@ class DeepInfraProvider:
                                     "Authorization": f"Bearer {self._api_key}",
                                     "Content-Type": "application/json",
                                 },
-                                json=_request_body(text, model),
+                                json=_request_body(text, model, humanize=humanize),
                             ) as response:
                                 if response.status_code >= 400:
                                     raise ProviderError(
@@ -185,6 +198,9 @@ class DeepInfraProvider:
 
                                     if isinstance(chunk.get("id"), str):
                                         provider_request_id = chunk["id"]
+                                    chunk_model = chunk.get("model")
+                                    if isinstance(chunk_model, str) and 0 < len(chunk_model) <= 200:
+                                        reported_model = chunk_model
                                     if isinstance(chunk.get("service_tier"), str):
                                         service_tier = chunk["service_tier"]
 
@@ -228,7 +244,7 @@ class DeepInfraProvider:
                             if rewritten and finish_reason == "stop":
                                 yield ProviderResult(
                                     text=rewritten,
-                                    model=model,
+                                    model=reported_model,
                                     service_tier=service_tier,
                                     request_id=provider_request_id,
                                     prompt_tokens=prompt_tokens,
@@ -261,7 +277,7 @@ class DeepInfraProvider:
 
         yield ProviderResult(
             text=None,
-            model=model,
+            model=reported_model,
             service_tier=service_tier,
             request_id=provider_request_id,
             prompt_tokens=prompt_tokens,
