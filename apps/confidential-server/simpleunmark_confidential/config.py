@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 
 DEFAULT_DEEPINFRA_BASE_URL = "https://api.deepinfra.com/v1/openai"
 DEFAULT_DEEPINFRA_MODEL = "deepseek-ai/DeepSeek-V4-Flash-0731"
+DEFAULT_HUMANIZE_MODEL = "zai-org/GLM-5.3-Flash"
+DEEPINFRA_FALLBACK_MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 DEFAULT_ATTESTATION_AUDIENCE = "https://simpleunmark.com/confidential-workload/v1"
 
 
@@ -32,6 +34,7 @@ class Settings:
     deepinfra_api_key: str = field(repr=False)
     deepinfra_base_url: str = DEFAULT_DEEPINFRA_BASE_URL
     deepinfra_model: str = DEFAULT_DEEPINFRA_MODEL
+    deepinfra_humanize_model: str = DEFAULT_HUMANIZE_MODEL
     attestation_audience: str = DEFAULT_ATTESTATION_AUDIENCE
     require_client_attestation: bool = False
     host: str = "0.0.0.0"  # noqa: S104 - the container must accept external traffic
@@ -40,7 +43,8 @@ class Settings:
     revision: str | None = None
     max_body_bytes: int = 400_000
     max_media_bytes: int = 50 * 1024 * 1024
-    provider_timeout_seconds: float = 90.0
+    # Shared deadline for both rewrite attempts, including model reasoning.
+    provider_timeout_seconds: float = 360.0
     receipt_timeout_seconds: float = 8.0
 
     @classmethod
@@ -78,6 +82,9 @@ class Settings:
                 os.environ.get("DEEPINFRA_BASE_URL", DEFAULT_DEEPINFRA_BASE_URL),
             ),
             deepinfra_model=os.environ.get("DEEPINFRA_MODEL", DEFAULT_DEEPINFRA_MODEL),
+            deepinfra_humanize_model=os.environ.get(
+                "DEEPINFRA_HUMANIZE_MODEL", DEFAULT_HUMANIZE_MODEL
+            ),
             attestation_audience=os.environ.get(
                 "ATTESTATION_AUDIENCE",
                 DEFAULT_ATTESTATION_AUDIENCE,
