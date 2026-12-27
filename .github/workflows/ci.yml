@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-policy.mjs verify
 
-  verify:
+  source:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,6 +62,13 @@ jobs:
         run: pnpm lint && pnpm typecheck && pnpm test
       - name: Check client package
         run: pnpm client:pack
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build confidential workload image
         run: >-
           docker build --platform linux/amd64
@@ -76,6 +83,18 @@ jobs:
           -c 'import google_crc32c; from simpleunmark_confidential.bootstrap import bootstrap_credentials;
           assert google_crc32c.value(b"123456789") == 0xe3069283;
           print("Secret Manager bootstrap imports OK")'
+
+  # Branch protection requires "verify". A failed or skipped job must not pass it.
+  verify:
+    needs: [source, image]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both checks
+        env:
+          SOURCE: ${{ needs.source.result }}
+          IMAGE: ${{ needs.image.result }}
+        run: '[[ "$SOURCE" == success && "$IMAGE" == success ]]'
 
   terraform:
     runs-on: ubuntu-latest
